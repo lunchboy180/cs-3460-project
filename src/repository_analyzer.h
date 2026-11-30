@@ -4,5 +4,8 @@
 
 #include <vector>
 
-std::vector<Repository> filter_repositories(const std::vector<Repository>& input, const AnalysisOptions& options);
-std::vector<Repository> sort_repositories(const std::vector<Repository>& input, const AnalysisOptions& options);
+class RepositoryAnalyzer {
+public:
+    std::vector<Repository> select(const std::vector<Repository>& input,
+                                   const AnalysisOptions& options) const;
+};

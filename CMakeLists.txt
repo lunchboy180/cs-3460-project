@@ -14,6 +14,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 
 add_executable(Slitherer
+    src/command_line_parser.cpp
     src/main.cpp
     src/data_loader.cpp
     src/exporter.cpp

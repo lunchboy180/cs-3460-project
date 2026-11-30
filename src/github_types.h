@@ -16,6 +16,8 @@ struct Repository {
     std::string url;
 };
 
+// Inputs for selecting repositories. An empty language matches every language;
+// supported sort keys are "stars", "forks", and "updated".
 struct AnalysisOptions {
     std::uint64_t min_stars{};
     std::string language; // empty means any language
@@ -24,6 +26,6 @@ struct AnalysisOptions {
 };
 
 struct SearchOptions {
-    std::string query;
+    std::string query{"stars:>=0"};
     std::size_t count{100};
 };
