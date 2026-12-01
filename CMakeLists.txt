@@ -32,3 +32,15 @@ target_link_libraries(Slitherer PRIVATE
 )
 
 target_compile_definitions(Slitherer PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+
+enable_testing()
+
+add_executable(SlithererTests
+    tests/test_suite.cpp
+    src/command_line_parser.cpp
+    src/repository_analyzer.cpp
+)
+
+target_include_directories(SlithererTests PRIVATE src)
+
+add_test(NAME SlithererTests COMMAND SlithererTests)

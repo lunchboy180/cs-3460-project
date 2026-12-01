@@ -1,12 +1,18 @@
 #include "command_line_parser.h"
 
 #include <limits>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
 namespace {
 std::uint64_t parse_unsigned(const std::string& text, const std::string& name) {
     if (text.empty() || text.front() == '-') {
+        throw std::invalid_argument(name + " must be a non-negative integer");
+    }
+    if (!std::all_of(text.begin(), text.end(), [](unsigned char character) {
+            return character >= '0' && character <= '9';
+        })) {
         throw std::invalid_argument(name + " must be a non-negative integer");
     }
     std::size_t parsed = 0;
