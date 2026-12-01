@@ -1,10 +1,10 @@
 #include "command_line_parser.h"
-#include "data_loader.h"
 #include "exporter.h"
 #include "github_client.h"
 #include "repository_analyzer.h"
 #include "repository_parser.h"
 #include "repository_store.h"
+#include "repository_source.h"
 
 #include <exception>
 #include <filesystem>
@@ -27,7 +27,8 @@ int run_crawl(const SearchOptions& options) {
 int run_analysis(const AnalysisOptions& options) {
     const std::filesystem::path input_path = "repositories.json";
     const std::filesystem::path output_path = "selected.json";
-    const auto repositories = load_repositories(input_path);
+    const JsonRepositorySource source;
+    const auto repositories = source.load(input_path);
     const RepositoryAnalyzer analyzer;
     const auto selected = analyzer.select(repositories, options);
     std::cout << "Dataset: " << input_path.string() << '\n';

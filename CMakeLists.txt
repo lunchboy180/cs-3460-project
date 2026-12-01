@@ -16,10 +16,10 @@ find_package(OpenSSL REQUIRED)
 add_executable(Slitherer
     src/command_line_parser.cpp
     src/main.cpp
-    src/data_loader.cpp
     src/exporter.cpp
     src/github_client.cpp
     src/repository_parser.cpp
+    src/repository_source.cpp
     src/repository_store.cpp
     src/repository_analyzer.cpp
 )

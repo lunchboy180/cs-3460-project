@@ -2,10 +2,24 @@
 
 #include "github_types.h"
 
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-class RepositoryParser {
+class RepositoryParseError : public std::runtime_error {
 public:
-    std::vector<Repository> parse(const std::vector<std::string>& json_items) const;
+    using std::runtime_error::runtime_error;
+};
+
+class IRepositoryParser {
+public:
+    virtual ~IRepositoryParser() = default;
+    virtual std::vector<Repository> parse(
+        const std::vector<std::string>& bodies) const = 0;
+};
+
+class RepositoryParser : public IRepositoryParser {
+public:
+    std::vector<Repository> parse(
+        const std::vector<std::string>& bodies) const override;
 };
