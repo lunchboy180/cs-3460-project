@@ -31,3 +31,11 @@ Run the binary under `build/Slitherer`
 
 Windows:  
 Run the executable in `build-vcpkg/Release`
+
+### Tests
+
+Run the offline test suite with `ctest --test-dir build --output-on-failure`.
+To include the optional live GitHub API test, set
+`SLITHERER_LIVE_GITHUB_TEST=1` before running the test suite. The live test
+searches for the public `octocat/Hello-World` repository and may be affected by
+network availability or GitHub rate limits.

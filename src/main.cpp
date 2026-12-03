@@ -1,4 +1,5 @@
 #include "command_line_parser.h"
+#include "crawler_application.h"
 #include "exporter.h"
 #include "github_client.h"
 #include "repository_analyzer.h"
@@ -16,9 +17,9 @@ int run_crawl(const SearchOptions& options) {
     GitHubClient client;
     RepositoryParser parser;
     RepositoryStore store;
-    const auto repositories = parser.parse(client.search_pages(options));
+    const CrawlerApplication application(client, parser, store);
+    const auto repositories = application.run(options, "repositories.json");
     store.print(repositories);
-    store.save(repositories, "repositories.json");
     std::cout << "Collected " << repositories.size() << " repositories for query \""
               << options.query << "\"." << std::endl;
     return 0;

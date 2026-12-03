@@ -1,15 +1,28 @@
 #include "command_line_parser.h"
+#include "crawler_application.h"
+#include "github_client.h"
 #include "repository_analyzer.h"
+#include "repository_parser.h"
+#include "repository_source.h"
+#include "repository_store.h"
 
+#include <nlohmann/json.hpp>
+
+#include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
 int failures = 0;
+using json = nlohmann::json;
 
 void expect(bool condition, const std::string& test, const std::string& detail) {
     if (!condition) {
@@ -30,6 +43,82 @@ Repository repository(const std::string& owner, const std::string& name,
     result.updated_at = updated_at;
     return result;
 }
+
+bool same_repository(const Repository& left, const Repository& right) {
+    return left.owner == right.owner && left.name == right.name &&
+        left.description == right.description && left.stars == right.stars &&
+        left.forks == right.forks && left.language == right.language &&
+        left.size == right.size && left.updated_at == right.updated_at &&
+        left.url == right.url;
+}
+
+class TemporaryDirectory {
+public:
+    TemporaryDirectory() {
+        const auto timestamp = std::chrono::high_resolution_clock::now()
+            .time_since_epoch().count();
+        path_ = std::filesystem::temp_directory_path() /
+            ("slitherer-tests-" + std::to_string(timestamp));
+        std::filesystem::create_directories(path_);
+    }
+
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+
+    const std::filesystem::path& path() const {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+json github_item(const std::string& name, std::uint64_t stars) {
+    return {
+        {"owner", {{"login", "test-owner"}}},
+        {"name", name},
+        {"description", "A test repository"},
+        {"stargazers_count", stars},
+        {"forks_count", 3},
+        {"language", "C++"},
+        {"size", 42},
+        {"updated_at", "2026-01-02T03:04:05Z"},
+        {"html_url", "https://github.com/test-owner/" + name}
+    };
+}
+
+std::string github_page(const json& items) {
+    return json{{"items", items}}.dump();
+}
+
+class FakeGitHubClient : public IGitHubClient {
+public:
+    explicit FakeGitHubClient(std::vector<std::string> pages)
+        : pages_(std::move(pages)) {}
+
+    std::vector<std::string> search_pages(
+        const SearchOptions& options) const override {
+        ++calls;
+        received_options = options;
+        return pages_;
+    }
+
+    mutable int calls{};
+    mutable SearchOptions received_options;
+
+private:
+    std::vector<std::string> pages_;
+};
+
+class FailingGitHubClient : public IGitHubClient {
+public:
+    std::vector<std::string> search_pages(
+        const SearchOptions&) const override {
+        throw GitHubError("simulated GitHub network failure");
+    }
+};
 
 void test_t1() {
     char executable[] = "Slitherer";
@@ -94,6 +183,262 @@ void test_t3() {
         unknown_rejected = true;
     }
     expect(unknown_rejected, "T3", "unknown option was accepted");
+}
+
+void test_t4() {
+    json first_page = json::array();
+    json second_page = json::array();
+    for (std::size_t i = 0; i < 125; ++i) {
+        auto item = github_item("repository-" + std::to_string(i), i);
+        (i < 100 ? first_page : second_page).push_back(std::move(item));
+    }
+    FakeGitHubClient client({
+        github_page(first_page),
+        github_page(second_page)
+    });
+    RepositoryParser parser;
+    RepositoryStore store;
+    CrawlerApplication application(client, parser, store);
+    TemporaryDirectory temporary_directory;
+    SearchOptions options;
+    options.query = "stars:>=0";
+    options.count = 125;
+
+    const auto repositories = application.run(
+        options, temporary_directory.path() / "repositories.json");
+
+    expect(client.calls == 1, "T4", "crawler did not make one client request");
+    expect(client.received_options.query == options.query &&
+           client.received_options.count == 125, "T4",
+           "crawler changed the requested query or count");
+    expect(repositories.size() == 125, "T4",
+           "two response pages did not produce 125 repositories");
+    if (repositories.size() == 125) {
+        expect(repositories.front().name == "repository-0" &&
+               repositories.back().name == "repository-124", "T4",
+               "response pages were not both parsed in order");
+    }
+    const auto output_path = temporary_directory.path() / "repositories.json";
+    expect(std::filesystem::exists(output_path), "T4",
+           "crawler did not save the result set");
+    if (std::filesystem::exists(output_path)) {
+        const auto saved = JsonRepositorySource{}.load(output_path);
+        expect(saved.size() == 125, "T4",
+               "crawler did not save the complete result set");
+    }
+}
+
+void test_t5() {
+    FailingGitHubClient client;
+    RepositoryParser parser;
+    RepositoryStore store;
+    CrawlerApplication application(client, parser, store);
+    TemporaryDirectory temporary_directory;
+    const auto output_path = temporary_directory.path() / "repositories.json";
+    bool rejected = false;
+    try {
+        application.run(SearchOptions{}, output_path);
+    } catch (const GitHubError& error) {
+        rejected = std::string(error.what()).find("network failure") !=
+            std::string::npos;
+    }
+
+    expect(rejected, "T5", "GitHub failure was not reported to the caller");
+    expect(!std::filesystem::exists(output_path), "T5",
+           "a failed crawl wrote a successful dataset");
+}
+
+void test_t6() {
+    const std::string body = R"({
+        "items": [
+            {
+                "owner": {"login": "octocat"},
+                "name": "Hello-World",
+                "description": "A sample project",
+                "stargazers_count": 123,
+                "forks_count": 45,
+                "language": "C++",
+                "size": 678,
+                "updated_at": "2026-02-03T04:05:06Z",
+                "html_url": "https://github.com/octocat/Hello-World"
+            },
+            {
+                "owner": {"login": "octocat"},
+                "name": "Null-Fields",
+                "description": null,
+                "stargazers_count": 7,
+                "forks_count": 2,
+                "language": null,
+                "size": 9,
+                "updated_at": "2026-02-04T04:05:06Z",
+                "html_url": "https://github.com/octocat/Null-Fields"
+            }
+        ]
+    })";
+    const auto repositories = RepositoryParser{}.parse({body});
+    expect(repositories.size() == 2, "T6",
+           "valid response did not produce two repositories");
+    const Repository expected{
+        "octocat", "Hello-World", "A sample project", 123, 45, "C++", 678,
+        "2026-02-03T04:05:06Z", "https://github.com/octocat/Hello-World"
+    };
+    if (repositories.size() == 2) {
+        expect(same_repository(repositories[0], expected), "T6",
+               "repository fields were not mapped correctly");
+        expect(repositories[1].description.empty() &&
+               repositories[1].language.empty(), "T6",
+               "null description/language were not converted to empty strings");
+    }
+}
+
+void test_t7() {
+    const std::vector<std::string> invalid_bodies{
+        "{not json",
+        "[]",
+        R"({"items":[{"owner":{"login":"octocat"}}]})",
+        R"({"items":[{"name":"missing-owner","owner":{}}]})"
+    };
+    for (const auto& body : invalid_bodies) {
+        bool rejected = false;
+        try {
+            RepositoryParser{}.parse({body});
+        } catch (const RepositoryParseError& error) {
+            rejected = std::string(error.what()).find("page 1") !=
+                std::string::npos;
+        }
+        expect(rejected, "T7",
+               "invalid response did not produce a page-specific parse error");
+    }
+
+    const std::string valid_page = github_page(
+        json::array({github_item("valid", 1)}));
+    bool partial_result_rejected = false;
+    try {
+        RepositoryParser{}.parse({valid_page, "{invalid"});
+    } catch (const RepositoryParseError&) {
+        partial_result_rejected = true;
+    }
+    expect(partial_result_rejected, "T7",
+           "a malformed later page did not reject the complete parse");
+}
+
+void test_t8() {
+    TemporaryDirectory temporary_directory;
+    const std::vector<Repository> expected{
+        {"octocat", "Hello-World", "A sample project", 123, 45, "C++", 678,
+         "2026-02-03T04:05:06Z", "https://github.com/octocat/Hello-World"},
+        {"example", "Second", "Another project", 10, 2, "Rust", 90,
+         "2026-02-04T04:05:06Z", "https://github.com/example/Second"}
+    };
+    const auto path = temporary_directory.path() / "repositories.json";
+    const json fixture = json::array({
+        {
+            {"owner", "octocat"},
+            {"name", "Hello-World"},
+            {"description", "A sample project"},
+            {"stars", 123},
+            {"forks", 45},
+            {"language", "C++"},
+            {"size", 678},
+            {"updated_at", "2026-02-03T04:05:06Z"},
+            {"url", "https://github.com/octocat/Hello-World"}
+        },
+        {
+            {"owner", "example"},
+            {"name", "Second"},
+            {"description", "Another project"},
+            {"stars", 10},
+            {"forks", 2},
+            {"language", "Rust"},
+            {"size", 90},
+            {"updated_at", "2026-02-04T04:05:06Z"},
+            {"url", "https://github.com/example/Second"}
+        }
+    });
+    {
+        std::ofstream output(path);
+        output << fixture.dump(2);
+    }
+
+    const auto loaded = JsonRepositorySource{}.load(path);
+    expect(loaded.size() == expected.size(), "T8",
+           "valid dataset did not load both records");
+    if (loaded.size() == expected.size()) {
+        for (std::size_t index = 0; index < loaded.size(); ++index) {
+            expect(same_repository(loaded[index], expected[index]), "T8",
+                   "loaded repository fields differ at index " +
+                   std::to_string(index));
+        }
+    }
+}
+
+void test_t9() {
+    TemporaryDirectory temporary_directory;
+    const JsonRepositorySource source;
+    const auto missing_path = temporary_directory.path() / "missing.json";
+    bool missing_rejected = false;
+    try {
+        source.load(missing_path);
+    } catch (const RepositorySourceError& error) {
+        missing_rejected = std::string(error.what()).find("Cannot open") !=
+            std::string::npos;
+    }
+    expect(missing_rejected, "T9", "missing dataset was not reported");
+
+    const auto root_path = temporary_directory.path() / "not-array.json";
+    {
+        std::ofstream output(root_path);
+        output << R"({"repositories":[]})";
+    }
+    bool root_rejected = false;
+    try {
+        source.load(root_path);
+    } catch (const RepositorySourceError& error) {
+        root_rejected = std::string(error.what()).find("JSON array") !=
+            std::string::npos;
+    }
+    expect(root_rejected, "T9", "non-array dataset root was not rejected");
+
+    const auto field_path = temporary_directory.path() / "missing-field.json";
+    {
+        std::ofstream output(field_path);
+        output << R"([{"owner":"octocat"}])";
+    }
+    bool field_rejected = false;
+    try {
+        source.load(field_path);
+    } catch (const RepositorySourceError& error) {
+        field_rejected = std::string(error.what()).find("index 0") !=
+            std::string::npos;
+    }
+    expect(field_rejected, "T9",
+           "repository missing a required field was not identified");
+}
+
+void test_live_github() {
+    const char* enabled = std::getenv("SLITHERER_LIVE_GITHUB_TEST");
+    if (enabled == nullptr || std::string(enabled) != "1") {
+        std::cout << "Live GitHub test skipped; set "
+                     "SLITHERER_LIVE_GITHUB_TEST=1 to enable it.\n";
+        return;
+    }
+
+    try {
+        SearchOptions options;
+        options.query = "repo:octocat/Hello-World";
+        options.count = 1;
+        const auto pages = GitHubClient{}.search_pages(options);
+        const auto repositories = RepositoryParser{}.parse(pages);
+        expect(!repositories.empty(), "live GitHub",
+               "GitHub returned no matching repositories");
+        if (!repositories.empty()) {
+            expect(repositories[0].owner == "octocat" &&
+                   repositories[0].name == "Hello-World", "live GitHub",
+                   "live response did not contain octocat/Hello-World");
+        }
+    } catch (const std::exception& error) {
+        expect(false, "live GitHub", error.what());
+    }
 }
 
 void test_t10() {
@@ -178,14 +523,21 @@ int main() {
     test_t1();
     test_t2();
     test_t3();
+    test_t4();
+    test_t5();
+    test_t6();
+    test_t7();
+    test_t8();
+    test_t9();
     test_t10();
     test_t11();
     test_t12();
+    test_live_github();
 
     if (failures != 0) {
         std::cerr << failures << " assigned test assertion(s) failed.\n";
         return EXIT_FAILURE;
     }
-    std::cout << "T1, T2, T3, T10, T11, and T12 passed.\n";
+    std::cout << "T1-T12 passed.\n";
     return EXIT_SUCCESS;
 }
