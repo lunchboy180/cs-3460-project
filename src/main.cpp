@@ -1,6 +1,7 @@
+#include "analysis_application.h"
 #include "command_line_parser.h"
+#include "console_report_writer.h"
 #include "crawler_application.h"
-#include "exporter.h"
 #include "github_client.h"
 #include "repository_analyzer.h"
 #include "repository_parser.h"
@@ -10,6 +11,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -28,18 +30,26 @@ int run_crawl(const SearchOptions& options) {
 int run_analysis(const AnalysisOptions& options) {
     const std::filesystem::path input_path = "repositories.json";
     const std::filesystem::path output_path = "selected.json";
-    const JsonRepositorySource source;
-    const auto repositories = source.load(input_path);
-    const RepositoryAnalyzer analyzer;
-    const auto selected = analyzer.select(repositories, options);
+
+    auto source = std::make_unique<JsonRepositorySource>();
+    auto analyzer = std::make_unique<RepositoryAnalyzer>();
+    auto writer = std::make_unique<RepositoryStore>();
+    auto report_writer = std::make_unique<ConsoleReportWriter>();
+
+    AnalysisApplication application(
+        std::move(source),
+        std::move(analyzer),
+        std::move(writer),
+        std::move(report_writer)
+    );
+
     std::cout << "Dataset: " << input_path.string() << '\n';
-    std::cout << "Repositories loaded: " << repositories.size() << '\n';
     std::cout << "Filter: stars >= " << options.min_stars << '\n';
     std::cout << "Language: " << (options.language.empty() ? "any" : options.language) << '\n';
     std::cout << "Sort: " << options.sort_key << " (descending)\n";
     std::cout << "Top N: " << options.top_n << '\n';
-    export_repositories(selected, output_path);
-    report_repositories(selected, output_path);
+
+    application.run(options, input_path, output_path, std::cout);
     return 0;
 }
 }
