@@ -120,6 +120,44 @@ public:
     }
 };
 
+class FakeRepositoryWriter : public IRepositoryWriter {
+public:
+    void save(const std::vector<Repository>& repositories,
+              const std::filesystem::path& path) const override {
+                  saved_repositories = repositories;
+                  saved_path = path;
+                  ++calls;
+              }
+              mutable std::vector<Repository> saved_repositories;
+              mutable std::filesystem::path saved_path;
+              mutable int calls{};
+};
+
+class FakeReportWriter : public IReportWriter {
+public:
+    void write(const std::vector<Repository>& repositories,
+               std::ostream& output) const override {
+                   written_repositories = repositories;
+                   output << "Report for " << repositories.size() << " repositories\n";
+                   ++calls;
+               }
+               mutable std::vector<Repository> written_repositories;
+               mutable int calls{};
+};
+
+class FakeRepositorySource : public IRepositorySource {
+public:
+    explicit FakeRepositorySource(std::vector<Repository> repositories)
+    : repositories_(std::move(repositories)) {}
+
+    std::vector<Repository> load(const std::filesystem::path&) const override {
+        return repositories_;
+    }
+
+private:
+    std::vector<Repository> repositories_;
+};
+
 void test_t1() {
     char executable[] = "Slitherer";
     char slither[] = "--slither";
@@ -517,6 +555,112 @@ void test_t12() {
            "oversized limit did not return every eligible record");
 }
 
+void test_t13() {
+    TemporaryDirectory temporary_directory;
+    const auto path = temporary_directory.path() / "saved.json";
+    const std::vector<Repository> repositories{
+        {"octocat", "Hello-World", "A sample project", 123, 45, "C++", 678,
+            "2026-02-03T04:05:06Z", "https://github.com/octocat/Hello-World"},
+            {"example", "Second", "", 10, 2, "", 90,
+                "2026-02-04T04:05:06Z", "https://github.com/example/Second"}
+    };
+
+    RepositoryStore store;
+    store.save(repositories, path);
+
+    expect(std::filesystem::exists(path), "T13", "saved file does not exist");
+
+    std::ifstream input(path);
+    json parsed;
+    input >> parsed;
+    expect(parsed.is_array(), "T13", "saved JSON root is not an array");
+    expect(parsed.size() == 2, "T13", "saved JSON array size is incorrect");
+    expect(parsed[0]["owner"] == "octocat", "T13", "saved owner field mismatch");
+    expect(parsed[0]["stars"] == 123, "T13", "saved stars field mismatch");
+    expect(parsed[1]["description"] == "", "T13", "saved empty description field mismatch");
+}
+
+void test_t14() {
+    TemporaryDirectory temporary_directory;
+    const auto invalid_path = temporary_directory.path() / "nonexistent_dir" / "file.json";
+    RepositoryStore store;
+    bool rejected = false;
+    try {
+        store.save({}, invalid_path);
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    expect(rejected, "T14", "saving to an unwritable path did not raise an error");
+}
+
+void test_t15() {
+    const std::vector<Repository> repositories{
+        {"octocat", "Hello-World", "Sample", 150, 20, "C++", 500, "2026-01-01", "https://github.com/octocat/Hello-World"}
+    };
+    ConsoleReportWriter writer;
+    std::ostringstream output;
+    writer.write(repositories, output);
+
+    const auto report = output.str();
+    expect(report.find("octocat/Hello-World") != std::string::npos, "T15",
+           "report missing repository owner/name");
+    expect(report.find("150 stars") != std::string::npos, "T15",
+           "report missing stars count");
+}
+
+void test_t16() {
+    FakeGitHubClient client({github_page(json::array({github_item("integration-repo", 42)}))});
+    RepositoryParser parser;
+    FakeRepositoryWriter writer;
+
+    CrawlerApplication application(client, parser, writer);
+    TemporaryDirectory temporary_directory;
+    SearchOptions options;
+    options.query = "stars:>=0";
+    options.count = 1;
+
+    application.run(options, temporary_directory.path() / "repositories.json");
+
+    expect(client.calls == 1, "T16", "crawl integration did not call client");
+    expect(writer.calls == 1, "T16", "crawl integration did not call writer");
+    expect(writer.saved_repositories.size() == 1, "T16", "saved repositories count mismatch");
+    expect(writer.saved_repositories[0].name == "integration-repo", "T16", "saved repository data mismatch");
+}
+
+void test_t17() {
+    const std::vector<Repository> fixture{
+        {"a", "low", 10, 1, "C++", "2026-01-01"},
+        {"b", "high", 100, 5, "C++", "2026-01-02"}
+    };
+    auto source = std::make_unique<FakeRepositorySource>(fixture);
+    auto analyzer = std::make_unique<RepositoryAnalyzer>();
+    auto writer = std::make_unique<FakeRepositoryWriter>();
+    auto report_writer = std::make_unique<FakeReportWriter>();
+
+    auto* writer_ptr = writer.get();
+    auto* report_ptr = report_writer.get();
+
+    AnalysisApplication app(std::move(source), std::move(analyzer),
+                            std::move(writer), std::move(report_writer));
+
+    AnalysisOptions options;
+    options.min_stars = 50;
+    options.sort_key = "stars";
+    options.top_n = 10;
+
+    TemporaryDirectory temporary_directory;
+    const auto input_path = temporary_directory.path() / "input.json";
+    const auto output_path = temporary_directory.path() / "output.json";
+    std::ostringstream report_output;
+
+    app.run(options, input_path, output_path, report_output);
+
+    expect(writer_ptr->calls == 1, "T17", "analysis app did not save results");
+    expect(writer_ptr->saved_repositories.size() == 1, "T17", "analysis filter count incorrect");
+    expect(writer_ptr->saved_repositories[0].name == "high", "T17", "analysis filtered wrong record");
+    expect(report_ptr->written_repositories.size() == 1, "T17", "report writer received wrong count");
+}
+
 }
 
 int main() {
@@ -532,6 +676,11 @@ int main() {
     test_t10();
     test_t11();
     test_t12();
+    test_t13();
+    test_t14();
+    test_t15();
+    test_t16();
+    test_t17();
     test_live_github();
 
     if (failures != 0) {
