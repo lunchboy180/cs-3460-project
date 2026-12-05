@@ -1,12 +1,9 @@
 #pragma once
 
-#include "github_types.h"
+#include "repository_writer.h"
 
-#include <string>
-#include <vector>
-
-class RepositoryStore {
+class RepositoryStore : public IRepositoryWriter {
 public:
-    void print(const std::vector<Repository>& repositories) const;
-    void save(const std::vector<Repository>& repositories, const std::string& path) const;
+    void save(const std::vector<Repository>& repositories,
+              const std::filesystem::path& path) const override;
 };
