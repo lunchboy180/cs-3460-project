@@ -1,10 +1,13 @@
 #include "command_line_parser.h"
 #include "crawler_application.h"
+#include "analysis_application.h"
+#include "console_report_writer.h"
 #include "github_client.h"
 #include "repository_analyzer.h"
 #include "repository_parser.h"
 #include "repository_source.h"
 #include "repository_store.h"
+#include "report_writer.h"
 
 #include <nlohmann/json.hpp>
 
@@ -236,14 +239,16 @@ void test_t4() {
     });
     RepositoryParser parser;
     RepositoryStore store;
-    CrawlerApplication application(client, parser, store);
+    FakeReportWriter report_writer;
+    CrawlerApplication application(client, parser, store, report_writer);
     TemporaryDirectory temporary_directory;
     SearchOptions options;
     options.query = "stars:>=0";
     options.count = 125;
 
     const auto repositories = application.run(
-        options, temporary_directory.path() / "repositories.json");
+        options, temporary_directory.path() / "repositories.json",
+        std::cout);
 
     expect(client.calls == 1, "T4", "crawler did not make one client request");
     expect(client.received_options.query == options.query &&
@@ -270,12 +275,13 @@ void test_t5() {
     FailingGitHubClient client;
     RepositoryParser parser;
     RepositoryStore store;
-    CrawlerApplication application(client, parser, store);
+    FakeReportWriter report_writer;
+    CrawlerApplication application(client, parser, store, report_writer);
     TemporaryDirectory temporary_directory;
     const auto output_path = temporary_directory.path() / "repositories.json";
     bool rejected = false;
     try {
-        application.run(SearchOptions{}, output_path);
+        application.run(SearchOptions{}, output_path, std::cout);
     } catch (const GitHubError& error) {
         rejected = std::string(error.what()).find("network failure") !=
             std::string::npos;
@@ -453,7 +459,7 @@ void test_t9() {
            "repository missing a required field was not identified");
 }
 
-void test_live_github() {
+void test_t18() {
     const char* enabled = std::getenv("SLITHERER_LIVE_GITHUB_TEST");
     if (enabled == nullptr || std::string(enabled) != "1") {
         std::cout << "Live GitHub test skipped; set "
@@ -467,15 +473,15 @@ void test_live_github() {
         options.count = 1;
         const auto pages = GitHubClient{}.search_pages(options);
         const auto repositories = RepositoryParser{}.parse(pages);
-        expect(!repositories.empty(), "live GitHub",
+        expect(!repositories.empty(), "T18",
                "GitHub returned no matching repositories");
         if (!repositories.empty()) {
             expect(repositories[0].owner == "octocat" &&
-                   repositories[0].name == "Hello-World", "live GitHub",
+                   repositories[0].name == "Hello-World", "T18",
                    "live response did not contain octocat/Hello-World");
         }
     } catch (const std::exception& error) {
-        expect(false, "live GitHub", error.what());
+        expect(false, "T18", error.what());
     }
 }
 
@@ -612,25 +618,28 @@ void test_t16() {
     FakeGitHubClient client({github_page(json::array({github_item("integration-repo", 42)}))});
     RepositoryParser parser;
     FakeRepositoryWriter writer;
+    FakeReportWriter report_writer;
 
-    CrawlerApplication application(client, parser, writer);
+    CrawlerApplication application(client, parser, writer, report_writer);
     TemporaryDirectory temporary_directory;
     SearchOptions options;
     options.query = "stars:>=0";
     options.count = 1;
 
-    application.run(options, temporary_directory.path() / "repositories.json");
+    application.run(options, temporary_directory.path() / "repositories.json",
+                    std::cout);
 
     expect(client.calls == 1, "T16", "crawl integration did not call client");
     expect(writer.calls == 1, "T16", "crawl integration did not call writer");
     expect(writer.saved_repositories.size() == 1, "T16", "saved repositories count mismatch");
     expect(writer.saved_repositories[0].name == "integration-repo", "T16", "saved repository data mismatch");
+    expect(report_writer.calls == 1, "T16", "crawl integration did not call report writer");
 }
 
 void test_t17() {
     const std::vector<Repository> fixture{
-        {"a", "low", 10, 1, "C++", "2026-01-01"},
-        {"b", "high", 100, 5, "C++", "2026-01-02"}
+        {"a", "low", "", 10, 1, "C++", 0, "2026-01-01", ""},
+        {"b", "high", "", 100, 5, "C++", 0, "2026-01-02", ""}
     };
     auto source = std::make_unique<FakeRepositorySource>(fixture);
     auto analyzer = std::make_unique<RepositoryAnalyzer>();
@@ -681,12 +690,12 @@ int main() {
     test_t15();
     test_t16();
     test_t17();
-    test_live_github();
+    test_t18();
 
     if (failures != 0) {
         std::cerr << failures << " assigned test assertion(s) failed.\n";
         return EXIT_FAILURE;
     }
-    std::cout << "T1-T12 passed.\n";
+    std::cout << "T1-T18 passed.\n";
     return EXIT_SUCCESS;
 }

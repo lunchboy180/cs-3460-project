@@ -2,13 +2,17 @@
 
 CrawlerApplication::CrawlerApplication(const IGitHubClient& client,
                                        const IRepositoryParser& parser,
-                                       const RepositoryStore& store)
-    : client_(client), parser_(parser), store_(store) {}
+                                       const IRepositoryWriter& writer,
+                                       const IReportWriter& report_writer)
+    : client_(client), parser_(parser), writer_(writer),
+      report_writer_(report_writer) {}
 
 std::vector<Repository> CrawlerApplication::run(
     const SearchOptions& options,
-    const std::filesystem::path& output_path) const {
+    const std::filesystem::path& output_path,
+    std::ostream& report_output) const {
     const auto repositories = parser_.parse(client_.search_pages(options));
-    store_.save(repositories, output_path.string());
+    writer_.save(repositories, output_path);
+    report_writer_.write(repositories, report_output);
     return repositories;
 }

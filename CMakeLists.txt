@@ -16,8 +16,10 @@ find_package(OpenSSL REQUIRED)
 add_executable(Slitherer
     src/command_line_parser.cpp
     src/crawler_application.cpp
+    src/analysis_application.cpp
     src/main.cpp
     src/exporter.cpp
+    src/console_report_writer.cpp
     src/github_client.cpp
     src/repository_parser.cpp
     src/repository_source.cpp
@@ -40,6 +42,8 @@ add_executable(SlithererTests
     tests/test_suite.cpp
     src/command_line_parser.cpp
     src/crawler_application.cpp
+    src/analysis_application.cpp
+    src/console_report_writer.cpp
     src/github_client.cpp
     src/repository_parser.cpp
     src/repository_source.cpp

@@ -19,9 +19,9 @@ int run_crawl(const SearchOptions& options) {
     GitHubClient client;
     RepositoryParser parser;
     RepositoryStore store;
-    const CrawlerApplication application(client, parser, store);
-    const auto repositories = application.run(options, "repositories.json");
-    store.print(repositories);
+    ConsoleReportWriter report_writer;
+    const CrawlerApplication application(client, parser, store, report_writer);
+    const auto repositories = application.run(options, "repositories.json", std::cout);
     std::cout << "Collected " << repositories.size() << " repositories for query \""
               << options.query << "\"." << std::endl;
     return 0;
